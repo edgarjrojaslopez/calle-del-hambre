@@ -1,0 +1,382 @@
+// Esquema inicial segun SPECS.md v0.2 (seccion 7).
+// Dinero siempre en centavos enteros. Todo dato operativo lleva foodTruckId.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum TruckRole {
+  GERENTE
+  COCINA
+  MESERO
+  CAJERO
+}
+
+enum OrderTruckStatus {
+  PENDIENTE_PAGO
+  PAGADA
+  EN_PREPARACION
+  LISTA
+  ENTREGADA
+  CANCELADA
+  RECHAZADA
+}
+
+enum PaymentMethod {
+  PAGO_MOVIL
+  TRANSFERENCIA
+  EFECTIVO_USD
+  EFECTIVO_BS
+  ZELLE
+  BINANCE_USDT
+  OTRO
+}
+
+enum PaymentStatus {
+  PENDIENTE
+  CONFIRMADO
+  RECHAZADO
+}
+
+enum SubscriptionStatus {
+  PRUEBA
+  ACTIVA
+  VENCIDA
+  SUSPENDIDA
+}
+
+enum RateSource {
+  BCV_AUTO
+  MANUAL
+}
+
+enum MovementType {
+  ENTRADA
+  SALIDA
+  AJUSTE
+  REVERSO
+}
+
+model Plaza {
+  id        Int      @id @default(autoincrement())
+  name      String
+  slug      String   @unique
+  isActive  Boolean  @default(true)
+  trucks    FoodTruck[]
+  tables    PlazaTable[]
+  orders    Order[]
+  rates     ExchangeRate[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@map("plazas")
+}
+
+model ExchangeRate {
+  id          Int        @id @default(autoincrement())
+  plazaId     Int
+  plaza       Plaza      @relation(fields: [plazaId], references: [id])
+  rate        Decimal    @db.Decimal(14, 4) // Bs por 1 USD
+  source      RateSource @default(BCV_AUTO)
+  effectiveAt DateTime   @default(now())
+  createdById Int?
+  createdAt   DateTime   @default(now())
+  @@index([plazaId, effectiveAt])
+  @@map("exchange_rates")
+}
+
+model FoodTruck {
+  id                       Int                @id @default(autoincrement())
+  plazaId                  Int
+  plaza                    Plaza              @relation(fields: [plazaId], references: [id])
+  name                     String
+  slug                     String
+  logoUrl                  String?
+  description              String?            @db.Text
+  isOpen                   Boolean            @default(false)
+  scheduleJson             Json?
+  subscriptionStatus       SubscriptionStatus @default(PRUEBA)
+  subscriptionDueDate      DateTime?
+  subscriptionAmountCents  Int                @default(0) // acordado con el cliente
+  subscriptionGraceDays    Int                @default(5)
+  staff                    TruckStaff[]
+  categories               Category[]
+  menuItems                MenuItem[]
+  orderTrucks              OrderTruck[]
+  ingredients              Ingredient[]
+  suppliers                Supplier[]
+  purchases                Purchase[]
+  subscriptions            Subscription[]
+  paymentMethods           TruckPaymentMethod[]
+  createdAt                DateTime           @default(now())
+  updatedAt                DateTime           @updatedAt
+  deletedAt                DateTime?
+  @@unique([plazaId, slug])
+  @@map("food_trucks")
+}
+
+model User {
+  id            Int          @id @default(autoincrement())
+  name          String
+  email         String       @unique
+  phone         String?
+  passwordHash  String
+  isSuperAdmin  Boolean      @default(false)
+  memberships   TruckStaff[]
+  deliveries    OrderTruck[] @relation("DeliveredBy")
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  @@map("users")
+}
+
+model TruckStaff {
+  id          Int       @id @default(autoincrement())
+  foodTruckId Int
+  foodTruck   FoodTruck @relation(fields: [foodTruckId], references: [id])
+  userId      Int
+  user        User      @relation(fields: [userId], references: [id])
+  role        TruckRole
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  @@unique([foodTruckId, userId])
+  @@map("truck_staff")
+}
+
+model Category {
+  id          Int        @id @default(autoincrement())
+  foodTruckId Int
+  foodTruck   FoodTruck  @relation(fields: [foodTruckId], references: [id])
+  name        String
+  sortOrder   Int        @default(0)
+  items       MenuItem[]
+  @@map("categories")
+}
+
+model MenuItem {
+  id          Int       @id @default(autoincrement())
+  foodTruckId Int
+  foodTruck   FoodTruck @relation(fields: [foodTruckId], references: [id])
+  categoryId  Int?
+  category    Category? @relation(fields: [categoryId], references: [id])
+  name        String
+  description String?   @db.Text
+  photoUrl    String?
+  priceCents  Int
+  isAvailable Boolean   @default(true)
+  sortOrder   Int       @default(0)
+  recipes     Recipe[]
+  orderItems  OrderItem[]
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+  @@index([foodTruckId, isAvailable])
+  @@map("menu_items")
+}
+
+model PlazaTable {
+  id        Int     @id @default(autoincrement())
+  plazaId   Int
+  plaza     Plaza   @relation(fields: [plazaId], references: [id])
+  label     String
+  qrToken   String  @unique
+  isActive  Boolean @default(true)
+  orders    Order[]
+  @@map("tables")
+}
+
+model Order {
+  id                   Int          @id @default(autoincrement())
+  plazaId              Int
+  plaza                Plaza        @relation(fields: [plazaId], references: [id])
+  tableId              Int
+  table                PlazaTable   @relation(fields: [tableId], references: [id])
+  customerName         String
+  customerPhone        String
+  sessionToken         String       @unique
+  totalCents           Int
+  exchangeRateSnapshot Decimal      @db.Decimal(14, 4)
+  orderTrucks          OrderTruck[]
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+  @@index([plazaId, createdAt])
+  @@map("orders")
+}
+
+model OrderTruck {
+  id            Int              @id @default(autoincrement())
+  orderId       Int
+  order         Order            @relation(fields: [orderId], references: [id])
+  foodTruckId   Int
+  foodTruck     FoodTruck        @relation(fields: [foodTruckId], references: [id])
+  status        OrderTruckStatus @default(PENDIENTE_PAGO)
+  subtotalCents Int
+  tipCents      Int              @default(0)
+  totalCents    Int
+  acceptedAt    DateTime?
+  readyAt       DateTime?
+  deliveredAt   DateTime?
+  deliveredById Int?
+  deliveredBy   User?            @relation("DeliveredBy", fields: [deliveredById], references: [id])
+  items         OrderItem[]
+  payments      Payment[]
+  movements     InventoryMovement[]
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  @@index([foodTruckId, status])
+  @@map("order_trucks")
+}
+
+model OrderItem {
+  id             Int        @id @default(autoincrement())
+  orderTruckId   Int
+  orderTruck     OrderTruck @relation(fields: [orderTruckId], references: [id])
+  menuItemId     Int
+  menuItem       MenuItem   @relation(fields: [menuItemId], references: [id])
+  nameSnapshot   String
+  unitPriceCents Int
+  quantity       Int
+  notes          String?
+  @@map("order_items")
+}
+
+model Payment {
+  id            Int           @id @default(autoincrement())
+  orderTruckId  Int // un pago por truck, directo a su cuenta
+  orderTruck    OrderTruck    @relation(fields: [orderTruckId], references: [id])
+  method        PaymentMethod
+  amountCents   Int
+  currency      String        @default("USD")
+  reference     String?
+  proofUrl      String?
+  status        PaymentStatus @default(PENDIENTE)
+  confirmedById Int?
+  confirmedAt   DateTime?
+  createdAt     DateTime      @default(now())
+  @@map("payments")
+}
+
+model TruckPaymentMethod {
+  id             Int           @id @default(autoincrement())
+  foodTruckId    Int
+  foodTruck      FoodTruck     @relation(fields: [foodTruckId], references: [id])
+  method         PaymentMethod
+  accountDetails Json
+  isActive       Boolean       @default(true)
+  @@unique([foodTruckId, method])
+  @@map("truck_payment_methods")
+}
+
+model Ingredient {
+  id            Int                   @id @default(autoincrement())
+  foodTruckId   Int
+  foodTruck     FoodTruck             @relation(fields: [foodTruckId], references: [id])
+  name          String
+  unit          String // kg, g, L, ml, unidad
+  stockQty      Decimal               @default(0) @db.Decimal(10, 3)
+  minStock      Decimal               @default(0) @db.Decimal(10, 3)
+  lastCostCents Int                   @default(0)
+  recipes       Recipe[]
+  movements     InventoryMovement[]
+  purchaseItems PurchaseItem[]
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+  @@index([foodTruckId])
+  @@map("ingredients")
+}
+
+model Recipe {
+  id           Int        @id @default(autoincrement())
+  menuItemId   Int
+  menuItem     MenuItem   @relation(fields: [menuItemId], references: [id])
+  ingredientId Int
+  ingredient   Ingredient @relation(fields: [ingredientId], references: [id])
+  qtyPerUnit   Decimal    @db.Decimal(10, 3)
+  @@unique([menuItemId, ingredientId])
+  @@map("recipes")
+}
+
+model InventoryMovement {
+  id            Int          @id @default(autoincrement())
+  ingredientId  Int
+  ingredient    Ingredient   @relation(fields: [ingredientId], references: [id])
+  type          MovementType
+  qty           Decimal      @db.Decimal(10, 3)
+  reason        String
+  orderTruckId  Int?
+  orderTruck    OrderTruck?  @relation(fields: [orderTruckId], references: [id])
+  createdById   Int?
+  createdAt     DateTime     @default(now())
+  @@index([ingredientId, createdAt])
+  @@map("inventory_movements")
+}
+
+model Supplier {
+  id           Int        @id @default(autoincrement())
+  foodTruckId  Int
+  foodTruck    FoodTruck  @relation(fields: [foodTruckId], references: [id])
+  name         String
+  contactName  String?
+  phone        String?
+  email        String?
+  balanceCents Int        @default(0)
+  purchases    Purchase[]
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  @@map("suppliers")
+}
+
+model Purchase {
+  id          Int            @id @default(autoincrement())
+  supplierId  Int
+  supplier    Supplier       @relation(fields: [supplierId], references: [id])
+  foodTruckId Int
+  foodTruck   FoodTruck      @relation(fields: [foodTruckId], references: [id])
+  totalCents  Int
+  paidCents   Int            @default(0)
+  purchasedAt DateTime       @default(now())
+  notes       String?
+  items       PurchaseItem[]
+  @@map("purchases")
+}
+
+model PurchaseItem {
+  id            Int        @id @default(autoincrement())
+  purchaseId    Int
+  purchase      Purchase   @relation(fields: [purchaseId], references: [id])
+  ingredientId  Int
+  ingredient    Ingredient @relation(fields: [ingredientId], references: [id])
+  qty           Decimal    @db.Decimal(10, 3)
+  unitCostCents Int
+  @@map("purchase_items")
+}
+
+model Subscription {
+  id          Int                @id @default(autoincrement())
+  foodTruckId Int
+  foodTruck   FoodTruck          @relation(fields: [foodTruckId], references: [id])
+  amountCents Int // acordado con el cliente
+  periodStart DateTime
+  periodEnd   DateTime
+  status      SubscriptionStatus @default(PRUEBA)
+  paidAt      DateTime?
+  method      PaymentMethod?
+  reference   String?
+  createdAt   DateTime           @default(now())
+  @@map("subscriptions")
+}
+
+model AuditLog {
+  id          Int      @id @default(autoincrement())
+  userId      Int?
+  foodTruckId Int?
+  action      String
+  entity      String
+  entityId    Int?
+  metadata    Json?
+  createdAt   DateTime @default(now())
+  @@map("audit_logs")
+}
